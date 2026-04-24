@@ -3,11 +3,15 @@ from api.paginators import PageLimitPagination
 from api.permissions import (
     AdminOrReadOnly,
     AuthorStaffOrReadOnly,
+    CollectionPermission,
     DjangoModelPermissions,
     IsAuthenticated,
     OwnerUserOrReadOnly,
 )
 from api.serializers import (
+    CollectionDetailSerializer,
+    CollectionReorderSerializer,
+    CollectionSerializer,
     IngredientSerializer,
     RecipeSerializer,
     ShortRecipeSerializer,
@@ -18,14 +22,23 @@ from core.enums import Tuples, UrlQueries
 from core.services import create_shoping_list, maybe_incorrect_layout
 from django.contrib.auth import get_user_model
 from django.core.handlers.wsgi import WSGIRequest
+from django.db import transaction
 from django.db.models import Q, QuerySet
 from django.http.response import HttpResponse
+from django.shortcuts import get_object_or_404
 from djoser.views import UserViewSet as DjoserUserViewSet
-from recipes.models import Carts, Favorites, Ingredient, Recipe, Tag
+from recipes.models import Carts, Collection, CollectionRecipe, Favorites, Ingredient, Recipe, Tag
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.routers import APIRootView
-from rest_framework.status import HTTP_400_BAD_REQUEST
+from rest_framework.status import (
+    HTTP_200_OK,
+    HTTP_201_CREATED,
+    HTTP_204_NO_CONTENT,
+    HTTP_400_BAD_REQUEST,
+    HTTP_403_FORBIDDEN,
+    HTTP_404_NOT_FOUND,
+)
 from rest_framework.viewsets import ModelViewSet, ReadOnlyModelViewSet
 from users.models import Subscriptions
 
@@ -302,3 +315,220 @@ class RecipeViewSet(ModelViewSet, AddDelViewMixin):
         )
         response["Content-Disposition"] = f"attachment; filename={filename}"
         return response
+
+
+class CollectionViewSet(ModelViewSet):
+    """Работает с коллекциями (подборками рецептов).
+
+    Позволяет создавать, редактировать, удалять коллекции.
+    - Публичные коллекции видны всем пользователям
+    - Приватные коллекции видны только владельцу
+    - Только владелец может изменять/удалять коллекцию
+    """
+
+    serializer_class = CollectionSerializer
+    permission_classes = (CollectionPermission,)
+    pagination_class = PageLimitPagination
+
+    def get_queryset(self) -> QuerySet[Collection]:
+        """Получает queryset коллекций.
+
+        - Для неавторизованных пользователей только публичные коллекции
+        - Для авторизованных пользователей:
+          - Список моих коллекций: мои коллекции + публичные коллекции других
+          - Просмотр конкретной коллекции: если публичная или моя
+
+        Returns:
+            QuerySet[Collection]: Список коллекций.
+        """
+        user = self.request.user
+
+        if user.is_anonymous:
+            return Collection.objects.filter(is_public=True).order_by(
+                "position", "-created_at"
+            )
+
+        return Collection.objects.filter(
+            Q(user=user) | Q(is_public=True)
+        ).order_by("position", "-created_at")
+
+    def get_serializer_class(self):
+        """Возвращает сериализатор в зависимости от действия.
+
+        Returns:
+            Serializer: Сериализатор.
+        """
+        if self.action == "retrieve":
+            return CollectionDetailSerializer
+        return CollectionSerializer
+
+    def perform_create(self, serializer):
+        """Создаёт коллекцию.
+
+        Args:
+            serializer: Сериализатор.
+        """
+        serializer.save(user=self.request.user)
+
+    @action(
+        detail=True,
+        methods=["post"],
+        permission_classes=(IsAuthenticated,),
+        url_path="add-recipe",
+    )
+    def add_recipe(self, request: WSGIRequest, pk: int | str) -> Response:
+        """Добавляет рецепт в коллекцию.
+
+        Вызов метода через url: */collections/<int:pk>/add-recipe/.
+
+        Args:
+            request (WSGIRequest): Объект запроса (содержит recipe_id).
+            pk (int): ID коллекции.
+
+        Returns:
+            Response: Статус операции.
+        """
+        collection = self.get_object()
+
+        if collection.user != request.user and not request.user.is_staff:
+            return Response(
+                {"error": "Вы не можете добавлять рецепты в эту коллекцию."},
+                status=HTTP_403_FORBIDDEN,
+            )
+
+        recipe_id = request.data.get("recipe_id")
+        if not recipe_id:
+            return Response(
+                {"error": "Не указан recipe_id."},
+                status=HTTP_400_BAD_REQUEST,
+            )
+
+        recipe = get_object_or_404(Recipe, id=recipe_id)
+
+        if CollectionRecipe.objects.filter(
+            collection=collection, recipe=recipe
+        ).exists():
+            return Response(
+                {"error": "Рецепт уже в этой коллекции."},
+                status=HTTP_400_BAD_REQUEST,
+            )
+
+        CollectionRecipe.objects.create(collection=collection, recipe=recipe)
+
+        return Response(
+            {"detail": "Рецепт добавлен в коллекцию."},
+            status=HTTP_201_CREATED,
+        )
+
+    @action(
+        detail=True,
+        methods=["delete"],
+        permission_classes=(IsAuthenticated,),
+        url_path="remove-recipe/(?P<recipe_id>[^/.]+)",
+    )
+    def remove_recipe(
+        self, request: WSGIRequest, pk: int | str, recipe_id: int | str
+    ) -> Response:
+        """Удаляет рецепт из коллекции.
+
+        Вызов метода через url: */collections/<int:pk>/remove-recipe/<int:recipe_id>/.
+
+        Args:
+            request (WSGIRequest): Объект запроса.
+            pk (int): ID коллекции.
+            recipe_id (int): ID рецепта.
+
+        Returns:
+            Response: Статус операции.
+        """
+        collection = self.get_object()
+
+        if collection.user != request.user and not request.user.is_staff:
+            return Response(
+                {"error": "Вы не можете удалять рецепты из этой коллекции."},
+                status=HTTP_403_FORBIDDEN,
+            )
+
+        collection_recipe = CollectionRecipe.objects.filter(
+            collection=collection, recipe__id=recipe_id
+        ).first()
+
+        if not collection_recipe:
+            return Response(
+                {"error": "Рецепт не найден в этой коллекции."},
+                status=HTTP_404_NOT_FOUND,
+            )
+
+        collection_recipe.delete()
+
+        return Response(
+            {"detail": "Рецепт удалён из коллекции."},
+            status=HTTP_204_NO_CONTENT,
+        )
+
+    @action(
+        detail=False,
+        methods=["post"],
+        permission_classes=(IsAuthenticated,),
+        url_path="reorder",
+    )
+    def reorder(self, request: WSGIRequest) -> Response:
+        """Изменяет порядок коллекций.
+
+        Вызов метода через url: */collections/reorder/.
+
+        Args:
+            request (WSGIRequest): Объект запроса (содержит collection_ids - список ID).
+
+        Returns:
+            Response: Статус операции.
+        """
+        serializer = CollectionReorderSerializer(
+            data=request.data, context={"request": request}
+        )
+        serializer.is_valid(raise_exception=True)
+
+        collection_ids = serializer.validated_data["collection_ids"]
+
+        with transaction.atomic():
+            for index, collection_id in enumerate(collection_ids, start=1):
+                Collection.objects.filter(
+                    id=collection_id, user=request.user
+                ).update(position=index)
+
+        return Response(
+            {"detail": "Порядок коллекций обновлён."},
+            status=HTTP_200_OK,
+        )
+
+    def destroy(self, request: WSGIRequest, *args, **kwargs) -> Response:
+        """Удаляет коллекцию.
+
+        Если в коллекции есть рецепты, возвращает ошибку с информацией о количестве рецептов.
+        Клиент должен повторно отправить запрос с force=true для подтверждения удаления.
+
+        Args:
+            request (WSGIRequest): Объект запроса.
+
+        Returns:
+            Response: Статус операции.
+        """
+        collection = self.get_object()
+        recipes_count = collection.collection_recipes.count()
+
+        force = request.query_params.get("force", "false").lower() in (
+            "true",
+            "1",
+        )
+
+        if recipes_count > 0 and not force:
+            return Response(
+                {
+                    "error": "Коллекция содержит рецепты.",
+                    "recipes_count": recipes_count,
+                    "detail": "Добавьте параметр ?force=true для подтверждения удаления.",
+                },
+                status=HTTP_400_BAD_REQUEST,
+            )
+
+        return super().destroy(request, *args, **kwargs)

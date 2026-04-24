@@ -4,11 +4,18 @@ from core.services import recipe_ingredients_set
 from core.validators import ingredients_validator, tags_exist_validator
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
-from django.db.models import F, QuerySet
+from django.db.models import F, Max, QuerySet
 from django.db.transaction import atomic
 from drf_extra_fields.fields import Base64ImageField
-from recipes.models import Ingredient, Recipe, Tag
-from rest_framework.serializers import ModelSerializer, SerializerMethodField
+from recipes.models import Collection, CollectionRecipe, Ingredient, Recipe, Tag
+from rest_framework.serializers import (
+    IntegerField,
+    ListField,
+    ModelSerializer,
+    PrimaryKeyRelatedField,
+    SerializerMethodField,
+    ValidationError as DRFValidationError,
+)
 
 User = get_user_model()
 
@@ -323,3 +330,152 @@ class RecipeSerializer(ModelSerializer):
 
         recipe.save()
         return recipe
+
+
+class CollectionSerializer(ModelSerializer):
+    """Сериализатор для коллекций (подборок рецептов)."""
+
+    recipes_count = SerializerMethodField()
+    is_owner = SerializerMethodField()
+
+    class Meta:
+        model = Collection
+        fields = (
+            "id",
+            "name",
+            "description",
+            "is_public",
+            "position",
+            "recipes_count",
+            "is_owner",
+            "created_at",
+            "updated_at",
+        )
+        read_only_fields = ("user", "created_at", "updated_at")
+
+    def get_recipes_count(self, obj: Collection) -> int:
+        """Возвращает количество рецептов в коллекции.
+
+        Args:
+            obj (Collection): Коллекция.
+
+        Returns:
+            int: Количество рецептов.
+        """
+        return obj.collection_recipes.count()
+
+    def get_is_owner(self, obj: Collection) -> bool:
+        """Проверяет, является ли текущий пользователь владельцем коллекции.
+
+        Args:
+            obj (Collection): Коллекция.
+
+        Returns:
+            bool: True, если пользователь является владельцем.
+        """
+        user = self.context.get("request").user
+        return user.is_authenticated and user == obj.user
+
+    def create(self, validated_data: dict) -> Collection:
+        """Создаёт новую коллекцию.
+
+        Args:
+            validated_data (dict): Проверенные данные.
+
+        Returns:
+            Collection: Созданная коллекция.
+        """
+        user = self.context.get("request").user
+        validated_data["user"] = user
+        if "position" not in validated_data or validated_data["position"] == 0:
+            max_position = (
+                Collection.objects.filter(user=user).aggregate(
+                    max_position=Max("position")
+                )["max_position"]
+                or 0
+            )
+            validated_data["position"] = max_position + 1
+        return super().create(validated_data)
+
+
+class CollectionDetailSerializer(CollectionSerializer):
+    """Сериализатор для детального просмотра коллекции (включая рецепты)."""
+
+    recipes = SerializerMethodField()
+
+    class Meta(CollectionSerializer.Meta):
+        fields = CollectionSerializer.Meta.fields + ("recipes",)
+
+    def get_recipes(self, obj: Collection) -> list[dict]:
+        """Возвращает список рецептов в коллекции.
+
+        Args:
+            obj (Collection): Коллекция.
+
+        Returns:
+            list[dict]: Список рецептов.
+        """
+        request = self.context.get("request")
+        recipes = Recipe.objects.filter(
+            in_collections__collection=obj
+        ).order_by("-collection_recipes__date_added")
+        return ShortRecipeSerializer(recipes, many=True, context={"request": request}).data
+
+
+class AddRecipeToCollectionSerializer(ModelSerializer):
+    """Сериализатор для добавления/удаления рецепта из коллекции."""
+
+    recipe_id = IntegerField(write_only=True)
+
+    class Meta:
+        model = CollectionRecipe
+        fields = ("recipe_id",)
+
+    def validate_recipe_id(self, value: int) -> int:
+        """Проверяет существование рецепта.
+
+        Args:
+            value (int): ID рецепта.
+
+        Returns:
+            int: ID рецепта.
+
+        Raises:
+            DRFValidationError: Если рецепт не существует.
+        """
+        if not Recipe.objects.filter(id=value).exists():
+            raise DRFValidationError("Рецепт не существует.")
+        return value
+
+
+class CollectionReorderSerializer(ModelSerializer):
+    """Сериализатор для изменения порядка коллекций."""
+
+    collection_ids = ListField(
+        child=IntegerField(),
+        write_only=True,
+    )
+
+    class Meta:
+        model = Collection
+        fields = ("collection_ids",)
+
+    def validate_collection_ids(self, value: list[int]) -> list[int]:
+        """Проверяет, что все ID коллекций принадлежат текущему пользователю.
+
+        Args:
+            value (list[int]): Список ID коллекций.
+
+        Returns:
+            list[int]: Проверенный список ID.
+        """
+        user = self.context.get("request").user
+        existing_ids = set(
+            Collection.objects.filter(user=user).values_list("id", flat=True)
+        )
+        for collection_id in value:
+            if collection_id not in existing_ids:
+                raise DRFValidationError(
+                    f"Коллекция с ID {collection_id} не существует или не принадлежит вам."
+                )
+        return value

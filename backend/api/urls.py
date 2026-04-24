@@ -1,5 +1,6 @@
 from api.views import (
     BaseAPIRootView,
+    CollectionViewSet,
     IngredientViewSet,
     RecipeViewSet,
     TagViewSet,
@@ -22,6 +23,7 @@ router.register("tags", TagViewSet, "tags")
 router.register("ingredients", IngredientViewSet, "ingredients")
 router.register("recipes", RecipeViewSet, "recipes")
 router.register("users", UserViewSet, "users")
+router.register("collections", CollectionViewSet, "collections")
 
 urlpatterns = (
     path("", include(router.urls)),

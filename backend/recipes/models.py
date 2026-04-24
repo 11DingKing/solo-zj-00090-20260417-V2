@@ -12,9 +12,14 @@ Models:
     AmountIngredient:
         Модель для связи Ingredient и Recipe.
         Также указывает количество ингридиента.
-    Favorite:
-        Указывает избранные пользователем рецепты.
-    Cart:
+    Collection:
+        Коллекция (подборка) рецептов пользователя.
+        Пользователь может создавать несколько коллекций.
+    CollectionRecipe:
+        Связь между Collection и Recipe (Many-To-Many через промежуточную модель).
+    Favorites:
+        Указывает избранные пользователем рецепты (дефолтная коллекция).
+    Carts:
         Рецепты в корзине покупок пользователя.
 """
 from core.enums import Limits, Tuples
@@ -22,6 +27,7 @@ from core.validators import OneOfTwoValidator, hex_color_validator
 from django.contrib.auth import get_user_model
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db.models import (
+    BooleanField,
     CASCADE,
     SET_NULL,
     CharField,
@@ -318,6 +324,125 @@ class AmountIngredient(Model):
 
     def __str__(self) -> str:
         return f"{self.amount} {self.ingredients}"
+
+
+class Collection(Model):
+    """Коллекция (подборка) рецептов пользователя.
+
+    Пользователь может создавать несколько коллекций для организации избранных рецептов.
+
+    Attributes:
+        name(str):
+            Название коллекции.
+        description(str):
+            Описание коллекции.
+        user(int):
+            Владелец коллекции. Связь через ForeignKey с User.
+        is_public(bool):
+            Флаг публичности коллекции. Публичные коллекции видны всем пользователям.
+        position(int):
+            Позиция для сортировки коллекций (пользователь может перетаскивать).
+        created_at(datetime):
+            Дата создания коллекции.
+        updated_at(datetime):
+            Дата последнего обновления коллекции.
+    """
+
+    name = CharField(
+        verbose_name="Название коллекции",
+        max_length=Limits.MAX_LEN_RECIPES_CHARFIELD.value,
+    )
+    description = TextField(
+        verbose_name="Описание коллекции",
+        max_length=Limits.MAX_LEN_RECIPES_TEXTFIELD.value,
+        blank=True,
+        null=True,
+    )
+    user = ForeignKey(
+        verbose_name="Владелец коллекции",
+        related_name="collections",
+        to=User,
+        on_delete=CASCADE,
+    )
+    is_public = BooleanField(
+        verbose_name="Публичная коллекция",
+        default=False,
+    )
+    position = PositiveSmallIntegerField(
+        verbose_name="Позиция для сортировки",
+        default=0,
+    )
+    created_at = DateTimeField(
+        verbose_name="Дата создания", auto_now_add=True, editable=False
+    )
+    updated_at = DateTimeField(
+        verbose_name="Дата обновления", auto_now=True, editable=False
+    )
+
+    class Meta:
+        verbose_name = "Коллекция"
+        verbose_name_plural = "Коллекции"
+        ordering = ("position", "-created_at")
+        constraints = (
+            CheckConstraint(
+                check=Q(name__length__gt=0),
+                name="\n%(app_label)s_%(class)s_name is empty\n",
+            ),
+        )
+
+    def __str__(self) -> str:
+        return f"{self.name} (автор: {self.user.username})"
+
+    def clean(self) -> None:
+        self.name = self.name.strip()
+        if self.description:
+            self.description = self.description.strip()
+        super().clean()
+
+
+class CollectionRecipe(Model):
+    """Связь между коллекцией и рецептом.
+
+    Модель связывает Collection и Recipe через Many-To-Many.
+
+    Attributes:
+        collection(int):
+            Связанная коллекция. Связь через ForeignKey.
+        recipe(int):
+            Связанный рецепт. Связь через ForeignKey.
+        date_added(datetime):
+            Дата добавления рецепта в коллекцию.
+    """
+
+    collection = ForeignKey(
+        verbose_name="Коллекция",
+        related_name="collection_recipes",
+        to=Collection,
+        on_delete=CASCADE,
+    )
+    recipe = ForeignKey(
+        verbose_name="Рецепт",
+        related_name="in_collections",
+        to=Recipe,
+        on_delete=CASCADE,
+    )
+    date_added = DateTimeField(
+        verbose_name="Дата добавления", auto_now_add=True, editable=False
+    )
+
+    class Meta:
+        verbose_name = "Рецепт в коллекции"
+        verbose_name_plural = "Рецепты в коллекциях"
+        ordering = ("-date_added",)
+        constraints = (
+            UniqueConstraint(
+                fields=("collection", "recipe"),
+                name="\n%(app_label)s_%(class)s recipe in collection already\n",
+            ),
+        )
+
+    def __str__(self) -> str:
+        return f"{self.collection.name} -> {self.recipe.name}"
 
 
 class Favorites(Model):

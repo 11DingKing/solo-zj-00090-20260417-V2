@@ -398,6 +398,167 @@ class Api {
       }
     ).then(this.checkFileDownloadResponse)
   }
+
+  // collections
+
+  getCollections ({
+    page = 1,
+    limit = 20
+  } = {}) {
+    const token = localStorage.getItem('token')
+    const authorization = token ? { 'authorization': `Token ${token}` } : {}
+    return fetch(
+      `/api/collections/?page=${page}&limit=${limit}`,
+      {
+        method: 'GET',
+        headers: {
+          ...this._headers,
+          ...authorization
+        }
+      }
+    ).then(this.checkResponse)
+  }
+
+  getCollection ({
+    collection_id
+  }) {
+    const token = localStorage.getItem('token')
+    const authorization = token ? { 'authorization': `Token ${token}` } : {}
+    return fetch(
+      `/api/collections/${collection_id}/`,
+      {
+        method: 'GET',
+        headers: {
+          ...this._headers,
+          ...authorization
+        }
+      }
+    ).then(this.checkResponse)
+  }
+
+  createCollection ({
+    name,
+    description = '',
+    is_public = false
+  }) {
+    const token = localStorage.getItem('token')
+    return fetch(
+      '/api/collections/',
+      {
+        method: 'POST',
+        headers: {
+          ...this._headers,
+          'authorization': `Token ${token}`
+        },
+        body: JSON.stringify({
+          name,
+          description,
+          is_public
+        })
+      }
+    ).then(this.checkResponse)
+  }
+
+  updateCollection ({
+    collection_id,
+    name,
+    description,
+    is_public,
+    position
+  }) {
+    const token = localStorage.getItem('token')
+    const body = {}
+    if (name !== undefined) body.name = name
+    if (description !== undefined) body.description = description
+    if (is_public !== undefined) body.is_public = is_public
+    if (position !== undefined) body.position = position
+
+    return fetch(
+      `/api/collections/${collection_id}/`,
+      {
+        method: 'PATCH',
+        headers: {
+          ...this._headers,
+          'authorization': `Token ${token}`
+        },
+        body: JSON.stringify(body)
+      }
+    ).then(this.checkResponse)
+  }
+
+  deleteCollection ({
+    collection_id,
+    force = false
+  }) {
+    const token = localStorage.getItem('token')
+    const forceParam = force ? '?force=true' : ''
+    return fetch(
+      `/api/collections/${collection_id}/${forceParam}`,
+      {
+        method: 'DELETE',
+        headers: {
+          ...this._headers,
+          'authorization': `Token ${token}`
+        }
+      }
+    ).then(this.checkResponse)
+  }
+
+  addRecipeToCollection ({
+    collection_id,
+    recipe_id
+  }) {
+    const token = localStorage.getItem('token')
+    return fetch(
+      `/api/collections/${collection_id}/add-recipe/`,
+      {
+        method: 'POST',
+        headers: {
+          ...this._headers,
+          'authorization': `Token ${token}`
+        },
+        body: JSON.stringify({
+          recipe_id
+        })
+      }
+    ).then(this.checkResponse)
+  }
+
+  removeRecipeFromCollection ({
+    collection_id,
+    recipe_id
+  }) {
+    const token = localStorage.getItem('token')
+    return fetch(
+      `/api/collections/${collection_id}/remove-recipe/${recipe_id}/`,
+      {
+        method: 'DELETE',
+        headers: {
+          ...this._headers,
+          'authorization': `Token ${token}`
+        }
+      }
+    ).then(this.checkResponse)
+  }
+
+  reorderCollections ({
+    collection_ids
+  }) {
+    const token = localStorage.getItem('token')
+    return fetch(
+      '/api/collections/reorder/',
+      {
+        method: 'POST',
+        headers: {
+          ...this._headers,
+          'authorization': `Token ${token}`
+        },
+        body: JSON.stringify({
+          collection_ids
+        })
+      }
+    ).then(this.checkResponse)
+  }
 }
 
 export default new Api(process.env.API_URL || 'http://localhost', { 'content-type': 'application/json' })

@@ -66,3 +66,30 @@ class OwnerUserOrReadOnly(BanPermission):
             and request.user.is_active
             and (request.user == obj or request.user.is_staff)
         )
+
+
+class CollectionPermission(BanPermission):
+    """
+    Разрешение для коллекций (подборок рецептов).
+
+    - Публичные коллекции (is_public=True) видны всем пользователям
+    - Приватные коллекции (is_public=False) видны только владельцу
+    - Изменять/удалять коллекцию может только владелец или админ
+    """
+
+    def has_object_permission(
+        self, request: WSGIRequest, view: APIRootView, obj: Model
+    ) -> bool:
+        if request.method in SAFE_METHODS:
+            if obj.is_public:
+                return True
+            return (
+                request.user.is_authenticated
+                and request.user.is_active
+                and (request.user == obj.user or request.user.is_staff)
+            )
+        return (
+            request.user.is_authenticated
+            and request.user.is_active
+            and (request.user == obj.user or request.user.is_staff)
+        )
