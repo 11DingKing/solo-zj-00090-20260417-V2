@@ -127,7 +127,7 @@ export default function useCollections() {
         return res;
       })
       .catch((err) => {
-        if (err && err.recipes_count) {
+        if (err && err.recipes_count !== undefined) {
           throw err;
         }
         const { errors, error } = err;

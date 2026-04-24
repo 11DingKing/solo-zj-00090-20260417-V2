@@ -63,15 +63,14 @@ const CollectionsPage = ({ history }) => {
   };
 
   const handleDeleteClick = (collection) => {
-    if (collection.recipes_count > 0) {
-      setShowDeleteConfirm(collection);
-    } else {
-      deleteCollection({ collection_id: collection.id });
-    }
+    setShowDeleteConfirm(collection);
   };
 
-  const handleConfirmDelete = (force = false) => {
+  const handleConfirmDelete = () => {
     if (!showDeleteConfirm) return;
+
+    const recipesCount = showDeleteConfirm.recipes_count || 0;
+    const force = recipesCount > 0;
 
     deleteCollection({
       collection_id: showDeleteConfirm.id,
@@ -81,8 +80,17 @@ const CollectionsPage = ({ history }) => {
         setShowDeleteConfirm(null);
       })
       .catch((err) => {
-        if (err && err.recipes_count) {
-          console.log("Need confirmation:", err);
+        if (err && err.recipes_count !== undefined) {
+          setShowDeleteConfirm({
+            ...showDeleteConfirm,
+            recipes_count: err.recipes_count,
+          });
+        } else {
+          const { errors, error } = err;
+          if (errors || error) {
+            alert(errors || error);
+          }
+          setShowDeleteConfirm(null);
         }
       });
   };
@@ -276,14 +284,23 @@ const CollectionsPage = ({ history }) => {
             </div>
 
             <div className={styles.modalContent}>
-              <p>
-                Коллекция <strong>{showDeleteConfirm.name}</strong> содержит{" "}
-                <strong>{showDeleteConfirm.recipes_count}</strong> рецептов.
-              </p>
-              <p>
-                Вы уверены, что хотите удалить эту коллекцию? Это действие
-                нельзя отменить.
-              </p>
+              {(showDeleteConfirm.recipes_count || 0) > 0 ? (
+                <>
+                  <p>
+                    Коллекция <strong>{showDeleteConfirm.name}</strong> содержит{" "}
+                    <strong>{showDeleteConfirm.recipes_count}</strong> рецептов.
+                  </p>
+                  <p>
+                    Вы уверены, что хотите удалить эту коллекцию вместе с
+                    рецептами? Это действие нельзя отменить.
+                  </p>
+                </>
+              ) : (
+                <p>
+                  Вы уверены, что хотите удалить коллекцию{" "}
+                  <strong>{showDeleteConfirm.name}</strong>?
+                </p>
+              )}
             </div>
 
             <div className={styles.modalActions}>
@@ -295,9 +312,11 @@ const CollectionsPage = ({ history }) => {
               </Button>
               <Button
                 modifier="style_danger"
-                clickHandler={(_) => handleConfirmDelete(true)}
+                clickHandler={handleConfirmDelete}
               >
-                Удалить с рецептами
+                {(showDeleteConfirm.recipes_count || 0) > 0
+                  ? "Удалить с рецептами"
+                  : "Удалить"}
               </Button>
             </div>
           </div>

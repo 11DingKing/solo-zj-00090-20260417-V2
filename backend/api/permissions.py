@@ -73,13 +73,52 @@ class CollectionPermission(BanPermission):
     Разрешение для коллекций (подборок рецептов).
 
     - Публичные коллекции (is_public=True) видны всем пользователям
-    - Приватные коллекции (is_public=False) видны только владельцу
+    - Приватные коллекции (is_public=False) видны только владельцу и администраторам
     - Изменять/удалять коллекцию может только владелец или админ
+    - Создавать коллекции могут только авторизованные пользователи
     """
+
+    def has_permission(self, request: WSGIRequest, view: APIRootView) -> bool:
+        """Проверяет права на доступ к представлению.
+
+        - Для SAFE_METHODS (GET, HEAD, OPTIONS): разрешено всем
+        - Для создания коллекции: только авторизованные активные пользователи
+        - Для других действий: только авторизованные активные пользователи
+
+        Args:
+            request (WSGIRequest): Объект запроса.
+            view (APIRootView): Представление.
+
+        Returns:
+            bool: True, если доступ разрешён.
+        """
+        if request.method in SAFE_METHODS:
+            return True
+
+        return (
+            request.user.is_authenticated
+            and request.user.is_active
+        )
 
     def has_object_permission(
         self, request: WSGIRequest, view: APIRootView, obj: Model
     ) -> bool:
+        """Проверяет права на доступ к конкретному объекту коллекции.
+
+        - Для SAFE_METHODS (GET, HEAD, OPTIONS):
+          - Публичные коллекции доступны всем
+          - Приватные коллекции доступны только владельцу и администраторам
+        - Для других действий (PUT, PATCH, DELETE):
+          - Только владелец или администратор
+
+        Args:
+            request (WSGIRequest): Объект запроса.
+            view (APIRootView): Представление.
+            obj (Model): Объект коллекции.
+
+        Returns:
+            bool: True, если доступ разрешён.
+        """
         if request.method in SAFE_METHODS:
             if obj.is_public:
                 return True
@@ -88,6 +127,7 @@ class CollectionPermission(BanPermission):
                 and request.user.is_active
                 and (request.user == obj.user or request.user.is_staff)
             )
+
         return (
             request.user.is_authenticated
             and request.user.is_active

@@ -103,24 +103,36 @@ const CollectionDetailPage = ({ updateOrders }) => {
   const handleDeleteCollection = () => {
     if (!currentCollection) return;
 
-    if (currentCollection.recipes_count > 0) {
-      setShowDeleteConfirm(true);
-    } else {
-      deleteCollection({ collection_id: currentCollection.id }).then((_) => {
-        history.push("/collections");
-      });
-    }
+    setShowDeleteConfirm(true);
   };
 
-  const handleConfirmDelete = (force = false) => {
+  const handleConfirmDelete = () => {
     if (!currentCollection) return;
+
+    const recipesCount = currentCollection.recipes_count || 0;
+    const force = recipesCount > 0;
 
     deleteCollection({
       collection_id: currentCollection.id,
       force,
-    }).then((_) => {
-      history.push("/collections");
-    });
+    })
+      .then((_) => {
+        history.push("/collections");
+      })
+      .catch((err) => {
+        if (err && err.recipes_count !== undefined) {
+          setCurrentCollection({
+            ...currentCollection,
+            recipes_count: err.recipes_count,
+          });
+        } else {
+          const { errors, error } = err;
+          if (errors || error) {
+            alert(errors || error);
+          }
+          setShowDeleteConfirm(false);
+        }
+      });
   };
 
   const handleLike = ({ id: recipe_id, toLike }) => {
@@ -344,14 +356,23 @@ const CollectionDetailPage = ({ updateOrders }) => {
             </div>
 
             <div className={styles.modalContent}>
-              <p>
-                Коллекция <strong>{currentCollection.name}</strong> содержит{" "}
-                <strong>{currentCollection.recipes_count}</strong> рецептов.
-              </p>
-              <p>
-                Вы уверены, что хотите удалить эту коллекцию? Это действие
-                нельзя отменить.
-              </p>
+              {(currentCollection.recipes_count || 0) > 0 ? (
+                <>
+                  <p>
+                    Коллекция <strong>{currentCollection.name}</strong> содержит{" "}
+                    <strong>{currentCollection.recipes_count}</strong> рецептов.
+                  </p>
+                  <p>
+                    Вы уверены, что хотите удалить эту коллекцию вместе с
+                    рецептами? Это действие нельзя отменить.
+                  </p>
+                </>
+              ) : (
+                <p>
+                  Вы уверены, что хотите удалить коллекцию{" "}
+                  <strong>{currentCollection.name}</strong>?
+                </p>
+              )}
             </div>
 
             <div className={styles.modalActions}>
@@ -363,9 +384,11 @@ const CollectionDetailPage = ({ updateOrders }) => {
               </Button>
               <Button
                 modifier="style_danger"
-                clickHandler={(_) => handleConfirmDelete(true)}
+                clickHandler={handleConfirmDelete}
               >
-                Удалить с рецептами
+                {(currentCollection.recipes_count || 0) > 0
+                  ? "Удалить с рецептами"
+                  : "Удалить"}
               </Button>
             </div>
           </div>

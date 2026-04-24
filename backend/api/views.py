@@ -337,6 +337,7 @@ class CollectionViewSet(ModelViewSet):
         - Для авторизованных пользователей:
           - Список моих коллекций: мои коллекции + публичные коллекции других
           - Просмотр конкретной коллекции: если публичная или моя
+        - Для администраторов: все коллекции
 
         Returns:
             QuerySet[Collection]: Список коллекций.
@@ -347,6 +348,9 @@ class CollectionViewSet(ModelViewSet):
             return Collection.objects.filter(is_public=True).order_by(
                 "position", "-created_at"
             )
+
+        if user.is_staff:
+            return Collection.objects.all().order_by("position", "-created_at")
 
         return Collection.objects.filter(
             Q(user=user) | Q(is_public=True)
